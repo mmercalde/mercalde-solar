@@ -12,16 +12,35 @@ Pi5 dashboard's `/data` every 5 s and `/history/api/usable` once a minute.
 control off, and the generator screen, rendered from this code with LVGL on
 a PC.
 
-## Building
+## Flashing
 
-Arduino IDE, ESP32 core 3.x, LVGL 8.3.11 (not 9), TFT_eSPI (with the board's
-User_Setup), ArduinoJson 6 or 7. Fonts: Montserrat 10, 14, 16, 18 and 28.
+From the repo, on SER8, display plugged in by USB:
 
-Board **ESP32 Dev Module**, Partition Scheme **Huge APP (3MB No OTA/1MB
-SPIFFS)**: the house picture puts the sketch over the default 1.3 MB.
-`lv_conf.h` must have `LV_USE_IMG 1`.
+```
+cd ~/mercalde-solar && git pull && display/flash.sh
+```
+
+It compiles the newest `esp32_solar_display_lvgl_v*` folder and uploads it
+(about 2 minutes). `display/flash.sh --monitor` shows the board's serial
+output afterwards. Close the Arduino IDE's Serial Monitor first: it holds the
+port.
+
+What it relies on, all on SER8 and all checked or used by the script:
+
+- `~/.local/bin/arduino-cli`, run with the IDE's config
+  (`~/.arduinoIDE/arduino-cli.yaml`). Without that config the CLI fails with
+  "The instance is no longer valid": it does not know the ESP32 core.
+- ESP32 core 3.x, board **ESP32 Dev Module** (not S3: the pins are GPIO 23
+  and 32), Partition Scheme **Huge APP**: the house picture puts the sketch
+  at about 1.36 MB, over the default 1.3 MB.
+- LVGL **8.3.11** (9.x renamed the calls the sketch uses), TFT_eSPI with the
+  board's User_Setup, ArduinoJson 6 or 7.
+- `~/Arduino/libraries/lv_conf.h` (the v8.3 file) with `LV_USE_IMG 1`.
 
 If amber shows as blue, set `PANEL_SWAP_RB` to 0 in the `.ino`.
+
+A new version goes in its own folder (`..._v3_2_1/`, say); the script always
+takes the highest.
 
 ## The house picture
 
