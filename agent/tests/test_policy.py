@@ -307,6 +307,40 @@ def test_a_fair_forecast_does_not_raise_the_stops(cfg, night, model):
     assert not r["fires"] and "20% daylight cloud < 70%" in r["detail"]
 
 
+def test_the_sun_decides_where_the_forecast_has_it(cfg, night, model):
+    """89% cloud and a full day of sun is not a storm."""
+    night["next_daylight_cloud"] = 89
+    night["next_daylight_sun_pct"] = 101
+    r = policy.storm_stop(cfg, night)
+    assert not r["fires"]
+    assert r["detail"] == ("next daylight (Fri Aug 28) forecast sun 101% of "
+                           "a clear day (89% cloud) > 50%")
+
+
+def test_little_sun_raises_both_stops_whatever_the_cloud_says(cfg, night, model):
+    night["next_daylight_cloud"] = 60
+    night["next_daylight_sun_pct"] = 42
+    r = policy.storm_stop(cfg, night)
+    assert r["fires"] and "forecast sun 42% of a clear day (60% cloud) ≤ 50%" in r["detail"]
+    assert r["proposal"]["mep_stop"] == 57.0 and r["proposal"]["kub_stop"] == 57.0
+
+
+def test_the_sun_limit_is_the_manifests(cfg, night, model):
+    night["next_daylight_sun_pct"] = 42
+    assert not policy.storm_stop(dict(cfg, storm_sun_pct=40), night)["fires"]
+    assert policy.storm_stop(dict(cfg, storm_sun_pct=42), night)["fires"]
+
+
+def test_a_held_storm_stop_quotes_the_sun_it_would_have_gone_by(cfg, night, model):
+    night = daytime(cfg, night)
+    night["next_daylight_cloud"] = 85
+    night["next_daylight_sun_pct"] = 30
+    r = policy.storm_stop(cfg, night)
+    assert r["held"] and r["detail"] == (
+        "next daylight (Fri Aug 28) forecast sun 30% of a clear day "
+        "(85% cloud); held until sunset 7:18 pm")
+
+
 def test_stops_already_at_57_do_not_fire_again(cfg, night, model):
     night["next_daylight_cloud"] = 85
     night["thresholds"].update(mep_stop=57.0, kub_stop=57.0)

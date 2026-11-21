@@ -27,10 +27,13 @@ POLICY = """\
 1. Never recommend charging to full. Mid-curve is the goal.
 2. Everyday setting: both generators 52.0 start / 56.0 stop. This is the
    default and what to return to.
-3. Raise the stop to 57.0 when a storm or heavy cloud is forecast, so the
-   pack carries more charge into a bad day. Drop the stop to 54.5 only when
-   the run will land shortly before a clear sunrise and solar will finish the
-   charge - never as a general setting. Pre-charge before a bad day by
+3. Raise the stop to 57.0 when the coming day is forecast to deliver half a
+   clear day's sun or less (a storm, a day under low cloud), so the pack
+   carries more charge into a bad day. Go by the forecast sun, not the cloud
+   percentage: high cloud is a lot of cloud and nearly all of the sun. Drop
+   the stop to 54.5 only when the run will land shortly before a clear
+   sunrise and solar will finish the charge - never as a general setting.
+   Pre-charge before a bad day by
    raising the start so the run lands in daylight rather than at 3 a.m.
 4. Top-up, by deficit. After sunset, work out the watt-hours the pack is
    short of reaching sunrise without falling below 52.0, add a margin, and

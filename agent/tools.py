@@ -440,6 +440,10 @@ SCHEMAS = [
         "name": "get_weather",
         "description": "Cloud cover, solar radiation, temperature and sunrise/sunset "
                        "for the next 48 hours, with the estimated solar yield. "
+                       "sun_pct is the forecast sun as a percentage of a "
+                       "cloudless day's and is what the storm stop goes by; "
+                       "cloud_pct is how much of the sky has cloud in it, "
+                       "which is not the same thing. "
                        "next_daylight is the day the sun next comes up on, "
                        "named by next_daylight_date; that is the day a stop "
                        "voltage set tonight is charging for.",

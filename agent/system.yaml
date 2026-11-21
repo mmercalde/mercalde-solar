@@ -260,7 +260,8 @@ policy:
   solo_peak_threshold: 57.0
   solo_target: 57.0
   solo_target_floor: 55.0
-  storm_cloud_pct: 70
+  storm_sun_pct: 50             # storm stop: forecast sun at or under this % of a clear day
+  storm_cloud_pct: 70           # the storm stop's fallback, when the forecast has no sun figure
   clear_cloud_pct: 30
   predawn_hours: 3.0            # tuned on the live system; was 2.0
   topup_earliest: "21:00"       # quoted: unquoted YAML reads 21:00 as 1260

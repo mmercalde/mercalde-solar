@@ -386,6 +386,26 @@ part company at midnight. At 6:59 pm on 2026-09-03 POLICY 3 read the 4th at
 calendar had turned and the rule read the 5th at 99% — a storm a day and a
 night away — and raised both stops to 57.0 for it.
 
+### How bad a day is: sun, not cloud
+
+POLICY 3's storm stop goes by the forecast's sun, as a percentage of what a
+cloudless day would deliver here (`sun.clear_sky`, Haurwitz, from the sun's
+position alone), and raises both stops to 57.0 when the coming daylight is at
+or under `storm_sun_pct` (50) of it. The plan record carries the figure
+beside the cloud: `next daylight (Sun Nov 22): forecast sun 42% of a clear
+day`.
+
+It used to go by cloud cover, at 70%. Cloud cover is how much of the sky has
+cloud in it at any height, and mid and high cloud lets nearly all the sun
+through. At 4:12 am on 2026-11-21 the rule raised both stops for 89% cloud
+before a day the same forecast gave 3,908 Wh/m² — a full clear day. The next
+day was 82% cloud, all of it low, and 1,619 Wh/m². A few points apart in
+cloud, a whole day apart in sun.
+
+`storm_cloud_pct` is still read, as the fallback where a forecast carries no
+sun figure (a replay, a forecast that does not reach sunset). The pre-dawn
+54.5 case still reads `clear_cloud_pct`.
+
 Everything anchored on the sun rather than on the calendar now: the coming
 daylight's cloud (`weather.py`), the solar estimate and the month whose
 clear-day fit prices it, what is left of today's sun (to sunset, not to

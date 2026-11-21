@@ -33,7 +33,10 @@ def forecast(monkeypatch):
         for hour in range(24):
             time.append(f"{day}T{hour:02d}:00")
             cloud.append(pct)
-            radiation.append(700.0 if hour in DAYLIGHT_HOURS else 0.0)
+            # Thick cloud, so the sun falls with it: the 10% day is a clear
+            # one and the 99% day delivers about a third of it.
+            radiation.append(650.0 * (1 - 0.7 * pct / 100.0)
+                             if hour in DAYLIGHT_HOURS else 0.0)
             temp.append(24.0)
     data = {"hourly": {"time": time, "cloud_cover": cloud,
                        "shortwave_radiation": radiation,
@@ -53,6 +56,7 @@ def facts_at(cfg, now):
     wx = weather.summary(cfg, now=now)
     return {"now": now,
             "next_daylight_cloud": weather.cloud_of(wx.get("next_daylight")),
+            "next_daylight_sun_pct": weather.sun_of(wx.get("next_daylight")),
             "next_daylight_date": wx.get("next_daylight_date"),
             "next_daylight_label": wx.get("next_daylight_label"),
             "sunrise_ts": wx.get("next_sunrise_ts"),
@@ -111,7 +115,8 @@ def test_the_storm_rule_reads_one_forecast_all_night(cfg, forecast):
     small_hours = policy.storm_stop(cfg, facts_at(cfg, ts_at(cfg, "2026-09-04", 0, 13)))
     assert evening["day"] == small_hours["day"] == "next daylight (Fri Sep 4)"
     assert not evening["fires"] and not small_hours["fires"]
-    assert "38% daylight cloud < 70%" in small_hours["detail"]
+    assert ("forecast sun 80% of a clear day (38% cloud) > 50%"
+            in small_hours["detail"])
 
 
 def test_the_storm_rule_fires_on_the_night_before_the_storm(cfg, forecast):
@@ -127,4 +132,78 @@ def test_a_daytime_evaluation_is_held_and_still_names_tomorrow(cfg, forecast):
     r = policy.storm_stop(cfg, facts_at(cfg, ts_at(cfg, "2026-09-04", 14, 0)))
     assert not r["fires"] and r["held"]
     assert r["day"] == "next daylight (Sat Sep 5)"
-    assert r["detail"].startswith("next daylight (Sat Sep 5) 99% daylight cloud;")
+    assert r["detail"].startswith(
+        "next daylight (Sat Sep 5) forecast sun 33% of a clear day "
+        "(99% cloud);")
+
+
+# --- how much sun, not how much cloud ---------------------------------------
+#
+# 2026-11-21, 4:12 am: both stops raised to 57.0 on 89% daylight cloud. The
+# cloud was mid and high, and the same forecast gave the day 3,908 Wh/m2,
+# which is a clear day. Sunday the 22nd was 82% cloud, all of it low, and
+# 1,619 Wh/m2. The numbers below are the ones Open-Meteo returned.
+
+NOV = {"2026-11-21": (63, 3908.0), "2026-11-22": (82, 1619.0)}
+
+
+@pytest.fixture
+def november(monkeypatch):
+    """Two days of hourly rows whose daily sun is the live forecast's."""
+    time, cloud, radiation, temp = [], [], [], []
+    for day, (pct, wh) in NOV.items():
+        for hour in range(24):
+            time.append(f"{day}T{hour:02d}:00")
+            cloud.append(pct)
+            # Sun in the rows stamped 07:00 to 17:00, eleven of them.
+            radiation.append(wh / 11 if 7 <= hour <= 17 else 0.0)
+            temp.append(18.0)
+    data = {"hourly": {"time": time, "cloud_cover": cloud,
+                       "shortwave_radiation": radiation,
+                       "temperature_2m": temp}}
+    monkeypatch.setattr(weather, "fetch", lambda *a, **k: data)
+    return data
+
+
+def test_a_clear_day_is_what_the_geometry_says(cfg):
+    """Haurwitz at this latitude: about 3.9 kWh/m2 in late November, and more
+    than twice that at midsummer."""
+    assert 3700 < sun.clear_sky(cfg, "2026-11-21") < 4000
+    assert 8300 < sun.clear_sky(cfg, "2026-06-21") < 8900
+    assert sun.clear_sky(cfg, "2026-12-21") < sun.clear_sky(cfg, "2026-11-21")
+
+
+def test_high_cloud_is_a_lot_of_cloud_and_all_of_the_sun(cfg, november):
+    wx = weather.summary(cfg, now=ts_at(cfg, "2026-11-21", 4, 12))
+    day = wx["next_daylight"]
+    assert wx["next_daylight_date"] == "2026-11-21"
+    assert weather.cloud_of(day) == 63
+    assert 98 <= weather.sun_of(day) <= 104
+
+
+def test_low_cloud_takes_the_sun_with_it(cfg, november):
+    wx = weather.summary(cfg, now=ts_at(cfg, "2026-11-21", 20, 0))
+    assert wx["next_daylight_date"] == "2026-11-22"
+    assert 40 <= weather.sun_of(wx["next_daylight"]) <= 44
+
+
+def test_a_day_already_under_way_has_no_sun_fraction(cfg, november):
+    """At noon the morning is not in the rows, and half a day's sun over a
+    whole clear day is not a forecast of anything."""
+    wx = weather.summary(cfg, now=ts_at(cfg, "2026-11-21", 12, 0))
+    assert weather.sun_of(wx["today"]) is None
+    assert weather.sun_of(wx["next_daylight"]) is not None
+
+
+def test_the_sunny_saturday_does_not_raise_the_stops(cfg, november):
+    """The fault, as a test: 4:12 am on the 21st, before a full day of sun."""
+    r = policy.storm_stop(cfg, facts_at(cfg, ts_at(cfg, "2026-11-21", 4, 12)))
+    assert not r["fires"] and r["day"] == "next daylight (Sat Nov 21)"
+    assert "of a clear day (63% cloud) > 50%" in r["detail"]
+
+
+def test_the_grey_sunday_does(cfg, november):
+    r = policy.storm_stop(cfg, facts_at(cfg, ts_at(cfg, "2026-11-21", 20, 0)))
+    assert r["fires"] and r["day"] == "next daylight (Sun Nov 22)"
+    assert "(82% cloud) ≤ 50%" in r["detail"]
+    assert r["proposal"]["mep_stop"] == 57.0 and r["proposal"]["kub_stop"] == 57.0

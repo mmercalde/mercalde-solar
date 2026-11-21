@@ -88,12 +88,57 @@ def sun_times(lat, lon, day, tz):
             int(solar_noon + half_day_minutes * 60.0))
 
 
+# --- what a cloudless day delivers --------------------------------------------
+#
+# The storm rule used to read the forecast's cloud percentage. That figure is
+# how much of the sky has cloud in it, at any height: on 2026-11-21 it was 89%
+# before dawn for a day of mid and high cloud that the same forecast gave
+# 3,908 Wh/m2 of sun - a full clear day's worth - and both stops were raised
+# to 57.0 for a storm that was a sunny Saturday. What a stop voltage is set
+# for is how much sun reaches the panels, and the forecast already says that
+# in watt-hours. This is the other half of the fraction: what the same day
+# would deliver with no cloud at all, from where the sun is. Geometry again,
+# so it needs no one's API either.
+
+# Haurwitz (1945): clear-sky global horizontal irradiance from the zenith
+# angle alone, GHI = 1098 cos(z) exp(-0.057 / cos(z)) W/m2. Good to within a
+# few percent of measured clear days at sea level, which is far finer than a
+# rule asking whether tomorrow is half a day or a whole one.
+HAURWITZ_W_M2 = 1098.0
+HAURWITZ_K = 0.057
+
+
+def clear_sky_wh_m2(lat, lon, day, tz, step_minutes=5):
+    """Clear-sky global horizontal irradiation over one local day, in Wh/m2."""
+    noon_local = datetime.strptime(day, "%Y-%m-%d").replace(hour=12, tzinfo=tz)
+    t = (noon_local.timestamp() / 86400.0 + JD_UNIX_EPOCH - JD_J2000) / 36525.0
+    declination, _ = _solar(t)
+    lat_r, dec_r = math.radians(lat), math.radians(declination)
+    # Hour angle moves 15 degrees an hour, and the day is symmetric about
+    # solar noon, so the longitude and the clock do not come into the sum.
+    step_deg = step_minutes / 4.0
+    total, ha = 0.0, -180.0 + step_deg / 2.0
+    while ha < 180.0:
+        cos_z = (math.sin(lat_r) * math.sin(dec_r)
+                 + math.cos(lat_r) * math.cos(dec_r) * math.cos(math.radians(ha)))
+        if cos_z > 0.0:
+            total += (HAURWITZ_W_M2 * cos_z * math.exp(-HAURWITZ_K / cos_z)
+                      * step_minutes / 60.0)
+        ha += step_deg
+    return total
+
+
 # --- the shapes the rest of the agent asks in --------------------------------
 
 def times(cfg, day=None, now=None):
     """(sunrise, sunset) for a local day, defaulting to today."""
     day = day or history.local_day(int(now or datetime.now().timestamp()), cfg)
     return sun_times(cfg["lat"], cfg["lon"], day, history.tzinfo(cfg))
+
+
+def clear_sky(cfg, day):
+    """Wh/m2 a cloudless `day` would put on a horizontal square metre here."""
+    return clear_sky_wh_m2(cfg["lat"], cfg["lon"], day, history.tzinfo(cfg))
 
 
 def next_sunrise(cfg, now=None, days=3):

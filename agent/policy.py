@@ -10,7 +10,8 @@ So every rule whose condition is arithmetic is computed here, printed into the
 plan record with its numbers, and handed to the model as a finding it must
 either act on or overrule in writing. Three rules qualify:
 
-  POLICY 3  raise both stops to 57.0 before a storm or heavy cloud
+  POLICY 3  raise both stops to 57.0 before a day forecast to deliver half
+            a clear day's sun or less (a storm, a day under low cloud)
   POLICY 3  drop both stops to 54.5 when the run lands shortly before a clear
             sunrise (superseded by POLICY 4, whose 57.0 target is the point)
   POLICY 4  solo top-up to 57.0 when today's peak fell short and the pack is
@@ -60,6 +61,18 @@ def next_daylight(f):
 
 def next_daylight_phrase(f):
     return next_daylight(f)[1]
+
+
+# Where the manifest does not say: half a clear day's sun or less is a bad day.
+STORM_SUN_PCT = 50
+
+
+def _sky(sun_pct, cloud):
+    """The coming day's sky as the storm rule quotes it."""
+    if sun_pct is None:
+        return f"{cloud}% daylight cloud"
+    tail = f" ({cloud}% cloud)" if cloud is not None else ""
+    return f"forecast sun {sun_pct}% of a clear day{tail}"
 
 
 def window_opens(cfg, f):
@@ -482,25 +495,49 @@ def solo_top_up(cfg, f, model):
 # --- POLICY 3: the two stop-voltage cases -----------------------------------
 
 def storm_stop(cfg, f):
-    """Heavy cloud on the coming daylight: carry more charge into it."""
+    """Little sun on the coming daylight: carry more charge into it.
+
+    Judged by the forecast's sun as a share of a clear day's, not by its
+    cloud percentage. Cloud cover is how much of the sky has cloud in it at
+    any height, and a sky of mid and high cloud lets nearly all the sun
+    through: at 4:12 am on 2026-11-21 the rule raised both stops to 57.0 on
+    89% cloud, for a day the same forecast gave 3,908 Wh/m2 - 101% of a
+    clear one. The day after it, 82% cloud, all of it low, was 1,619 Wh/m2
+    and 42%. Those two days are a few points apart in cloud and a whole day
+    apart in sun, and the sun is what the stop is for.
+
+    The cloud figure is still what decides when the forecast carries no sun
+    figure - a fact dict from before this, a replay, a forecast that does
+    not reach sunset - so the rule is never without something to read.
+    """
     name = f"storm stop {cfg['stop_voltage_max']:.1f}"
     # The day the sun next comes up on, named, so the record says which day
     # the stop was raised for and cannot be read as the wrong one.
     cloud, day = next_daylight(f)
-    limit = cfg["storm_cloud_pct"]
+    sun_pct = f.get("next_daylight_sun_pct")
     target = cfg["stop_voltage_max"]
     th = f.get("thresholds") or {}
 
     held = _held_until_sunset(cfg, f)
     if held:
-        seen = f"{day} {cloud}% daylight cloud; " if cloud is not None else ""
+        seen = (f"{day} {_sky(sun_pct, cloud)}; "
+                if sun_pct is not None or cloud is not None else "")
         return _rule(3, name, False, seen + held, held=True, day=day)
-    if cloud is None:
-        return _rule(3, name, False, f"{day}: cloud cover unknown", day=day)
-    if cloud < limit:
-        return _rule(3, name, False,
-                     f"{day} {cloud}% daylight cloud < {limit}%", day=day)
-    detail = f"{day} {cloud}% daylight cloud ≥ {limit}%"
+    if sun_pct is not None:
+        limit = cfg.get("storm_sun_pct", STORM_SUN_PCT)
+        if sun_pct > limit:
+            return _rule(3, name, False,
+                         f"{day} {_sky(sun_pct, cloud)} > {limit}%", day=day)
+        detail = f"{day} {_sky(sun_pct, cloud)} ≤ {limit}%"
+    else:
+        limit = cfg["storm_cloud_pct"]
+        if cloud is None:
+            return _rule(3, name, False, f"{day}: cloud cover unknown",
+                         day=day)
+        if cloud < limit:
+            return _rule(3, name, False,
+                         f"{day} {cloud}% daylight cloud < {limit}%", day=day)
+        detail = f"{day} {cloud}% daylight cloud ≥ {limit}%"
     stops = (th.get("mep_stop"), th.get("kub_stop"))
     if all(s is not None and abs(s - target) < EPS for s in stops):
         return _rule(3, name, False,

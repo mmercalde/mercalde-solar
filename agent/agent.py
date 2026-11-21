@@ -329,9 +329,13 @@ class Agent:
         # number so no reader has to work out which day "tomorrow" was.
         next_daylight_date = wx.get("next_daylight_date")
         next_daylight_cloud = None
+        next_daylight_sun = None
         est_solar = None
         if wx.get("next_daylight"):
             next_daylight_cloud = weather.cloud_of(wx["next_daylight"])
+            # What POLICY 3's storm case reads: forecast sun as a share of a
+            # clear day's, not how much of the sky has cloud in it.
+            next_daylight_sun = weather.sun_of(wx["next_daylight"])
             # The month of the day being estimated, not of this instant: the
             # solar fit is per month and a night at the end of one estimates
             # a day in the next.
@@ -371,6 +375,7 @@ class Agent:
             "drawdown": drawdown, "overhead": overhead,
             "gate": gate, "soc_curve": soc_curve,
             "next_daylight_cloud": next_daylight_cloud,
+            "next_daylight_sun_pct": next_daylight_sun,
             "next_daylight_date": next_daylight_date,
             "next_daylight_label": wx.get("next_daylight_label"),
             # Alias, for one release, so a replay or a stored fact dict built
@@ -531,6 +536,11 @@ class Agent:
                          f"({month} clear-day {_kwh(e['clear_day_wh'])})")
         else:
             lines.append(f"{day}: {cloud}% cloud, est. solar not learned yet")
+        # The figure the storm rule goes by, on its own line beside the cloud
+        # it used to go by: the two disagree whenever the cloud is high.
+        sun_pct = facts.get("next_daylight_sun_pct")
+        if sun_pct is not None:
+            lines.append(f"{day}: forecast sun {sun_pct}% of a clear day")
 
         # What is running and why, in the AGS's words. A generator turning is
         # the loudest thing on the system and the record used to say only
@@ -657,6 +667,11 @@ class Agent:
         if wx.get("next_daylight"):
             parts.append(f"  {day}: {cloud}% daylight cloud, "
                          f"max {wx['next_daylight']['max_temp_c']} C")
+            if f.get("next_daylight_sun_pct") is not None:
+                parts.append(f"  {day}: forecast sun "
+                             f"{f['next_daylight_sun_pct']}% of a clear day "
+                             f"(this, not the cloud %, is what the storm "
+                             f"stop goes by)")
         if f["est_solar"]:
             parts.append(f"  estimated solar on {day}: "
                          f"{_kwh(f['est_solar']['wh'])} kWh "
@@ -807,6 +822,7 @@ class Agent:
             # rolled over; the date can.
             "next_daylight_date": facts.get("next_daylight_date"),
             "next_daylight_cloud": facts.get("next_daylight_cloud"),
+            "next_daylight_sun_pct": facts.get("next_daylight_sun_pct"),
             "thresholds": facts["thresholds"],
             "gate_open": facts["gate"]["open"],
             "projection": facts["projection"],

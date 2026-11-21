@@ -4,6 +4,11 @@ Hourly cloud cover, shortwave radiation and temperature, in the site's local
 timezone (SPEC section 2). Cloud and irradiance are the only things here that
 genuinely need asking: sunrise and sunset are computed in sun.py, so nothing
 that depends on where the sun is depends on this being reachable.
+
+Each day window carries both the cloud percentage and `sun_pct`, the forecast
+radiation as a share of a cloudless day's (sun.clear_sky). They are not the
+same thing - a sky full of high cloud is 90% cloud and 100% sun - and the
+storm rule reads the second.
 """
 
 import logging
@@ -81,6 +86,16 @@ def cloud_of(window):
     return daylight if daylight is not None else window.get("cloud_pct")
 
 
+def sun_of(window):
+    """The share of a clear day's sun one of `summary`'s day windows forecasts.
+
+    None where the forecast does not hold the whole of that day's daylight,
+    which is every `today` window read after sunrise: a morning already spent
+    is not in the rows, and what is left of a day is not a fraction of one.
+    """
+    return window.get("sun_pct") if window else None
+
+
 def summary(cfg, hours=48, now=None):
     """Condensed forecast for the model and the plan record."""
     data = fetch(cfg)
@@ -108,12 +123,26 @@ def summary(cfg, hours=48, now=None):
         if not sel:
             return None
         daylight = [r for r in sel if r["radiation"] > 0]
+        radiation = round(sum(r["radiation"] for r in sel))
+        # The forecast's sun against what a cloudless day would deliver. The
+        # cloud figure counts cloud at any height; this counts what gets
+        # through it, which is the thing a stop voltage is set for. Only
+        # where the rows hold the day from sunrise to sunset: an hourly value
+        # is the mean of the hour before its stamp, so the first hour of sun
+        # is in the row stamped up to an hour after sunrise.
+        clear = sun.clear_sky(cfg, day)
+        st = sun.times(cfg, day)
+        whole = bool(st and sel[0]["ts"] <= st[0] + 3600
+                     and sel[-1]["ts"] >= st[1])
         return {
             "cloud_pct": round(sum(r["cloud"] for r in sel) / len(sel)),
             "daylight_cloud_pct": (round(sum(r["cloud"] for r in daylight) / len(daylight))
                                    if daylight else None),
             # Wh/m2 over the day: one row per hour, so radiation sums directly.
-            "radiation_wh_m2": round(sum(r["radiation"] for r in sel)),
+            "radiation_wh_m2": radiation,
+            "clear_sky_wh_m2": round(clear),
+            "sun_pct": (round(100.0 * radiation / clear)
+                        if whole and clear > 0 else None),
             "max_temp_c": round(max(r["temp"] for r in sel), 1),
             "min_temp_c": round(min(r["temp"] for r in sel), 1),
         }
