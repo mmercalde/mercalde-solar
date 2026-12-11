@@ -1482,6 +1482,21 @@ class LoadModel:
                 if curve.learned else
                 f"estimated from the resting curve, {curve.runs} charging "
                 f"run{'' if curve.runs == 1 else 's'} on record")
+        # A run that has not begun starts from a resting pack, and the
+        # charging curve reads a resting voltage as less charge than is in
+        # it. On 2026-12-10 that priced the MEP at 20 points (76% to 96%,
+        # 3.3 h) for a top-up topup_target had sized at 10 from the resting
+        # 86%, failed it against a 2.0 h window it fitted in 1.7 h, and
+        # started the Kubota beside it. So the start is the resting curve's
+        # where that lies between the two charging readings - which it does
+        # not for a voltage taken during a charge, the 2026-08-30 case above,
+        # and that one keeps both ends on one curve.
+        if curve.learned:
+            rest = self.soc_for_voltage(from_v)
+            if rest is not None and lo < rest < hi:
+                return hi - rest, (f"{head} ({rest:.0f}% resting at "
+                                   f"{from_v:.1f} V to {hi:.0f}% at "
+                                   f"{target_v:.1f} V)")
         return hi - lo, (f"{head} ({lo:.0f}% at {from_v:.1f} V to {hi:.0f}% at "
                          f"{target_v:.1f} V)")
 

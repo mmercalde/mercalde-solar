@@ -798,6 +798,44 @@ def test_the_charge_curve_gives_the_state_of_charge_a_voltage_really_costs(conn,
     assert lm.soc_for_voltage(56.0) == 85
 
 
+def test_an_estimated_run_starts_from_the_resting_pack(conn, cfg, lm):
+    """2026-12-10: the MEP was priced from the charging curve's reading of a
+    resting 53.4 V, twice the charge the top-up asked for, and failed a window
+    it fitted. The start is the resting curve's; the target stays the
+    charging curve's, carried.
+    """
+    build_load_history(conn, cfg, days=30, start="2026-08-01",
+                       night_wh=600, day_wh=600)
+    for i in range(3):
+        add_charging_run(conn, cfg, f"2026-08-{10+i:02d}", 2, 90, 53.0, 56.0,
+                         gen="mep", solo=1, soc_start=60, soc_end=80)
+    scraped(conn, {53.0: (66, 900), 54.0: (76, 900), 57.0: (96, 900)})
+    now = ts_at(cfg, "2026-08-20", 22)
+    curve = lm.charge_curve("mep", solo=True, now=now)
+    charging_start = curve.soc_for_voltage(53.4)
+    rest = lm.soc_for_voltage(53.4)
+    assert charging_start < rest and round(rest, 6) == 70
+    delta, basis = lm.estimated_soc_delta(53.4, 56.5, curve)
+    top = lm._carried(curve.soc_points, 56.5)
+    assert round(delta, 3) == round(top - rest, 3) < top - charging_start
+    assert basis.startswith(
+        "estimated, charging curve has no run to this voltage (70% resting")
+
+
+def test_a_start_read_during_a_charge_keeps_both_ends_on_one_curve(conn, cfg, lm):
+    """The 2026-08-30 case: resting reads the start past the target, so the
+    estimate stays on the charging curve and cannot come out negative."""
+    build_load_history(conn, cfg, days=30, start="2026-08-01",
+                       night_wh=600, day_wh=600)
+    for i in range(3):
+        add_charging_run(conn, cfg, f"2026-08-{10+i:02d}", 2, 90, 53.0, 56.0,
+                         gen="mep", solo=1, soc_start=60, soc_end=80)
+    scraped(conn, {53.0: (66, 900), 54.0: (76, 900), 57.0: (96, 900)})
+    curve = lm.charge_curve("mep", solo=True, now=ts_at(cfg, "2026-08-20", 22))
+    delta, basis = lm.estimated_soc_delta(55.9, 56.1, curve)
+    assert delta > 0 and "resting" not in basis
+
+
 def runs_to_57(conn, cfg, n=3, minutes=100):
     build_load_history(conn, cfg, days=30, start="2026-08-01",
                        night_wh=600, day_wh=600)
