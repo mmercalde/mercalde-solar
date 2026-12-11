@@ -169,6 +169,33 @@ def is_gen_tonight_question(text):
     return gen_tonight_language(text) is not None
 
 
+# "Why did you set the threshold to 57 V?", answered by Python from the plan
+# that made the change. On 2026-12-10 the top-up rule had sized a 57.0 stop
+# from a 9,869 Wh deficit, and the model, asked why, answered from the two
+# POLICY 3 lines at the head of the plan record: "because the forecast shows
+# 94% sun ... not low enough to warrant dropping the stop to 54.5". Both of
+# those rules had said no. The reason a threshold stands where it does is a
+# record, not a judgement, so the record answers.
+_WHY_EN_NOUN_RE = re.compile(
+    r"\b(?:thresholds?|set\s?points?"
+    r"|(?:stop|start)\s+(?:voltages?|volts|thresholds?|at|to|so|\d)"
+    r"|the\s+(?:stops?|starts?)\b)")
+_WHY_ES_NOUN_RE = re.compile(
+    r"\b(?:umbral(?:es)?"
+    r"|voltaje\s+de\s+(?:paro|parada|arranque)"
+    r"|el\s+(?:paro|arranque)\b)")
+
+
+def threshold_why_language(text):
+    """"en" or "es" if this asks why a threshold is what it is, else None."""
+    cleaned = _plain(text)
+    if cleaned.startswith("why ") and _WHY_EN_NOUN_RE.search(cleaned):
+        return "en"
+    if cleaned.startswith("por que ") and _WHY_ES_NOUN_RE.search(cleaned):
+        return "es"
+    return None
+
+
 # What Alexa says for the plan. The record runs to 180 words of shorthand, which
 # is for reading, so the phone gets that and the voice gets one sentence.
 PLAN_SPOKEN = {
@@ -1435,6 +1462,134 @@ class Agent:
                     else "unknown")
         return (words[kind].format(v=start, when=when) + words["phone"], snap["text"])
 
+    # How far back a threshold change is still "the reason they stand here".
+    THRESHOLD_WHY_HOURS = 24
+
+    def _last_threshold_change(self, now):
+        """(ts, firing rules, values written) of the newest applied plan, or None."""
+        rows = self.conn.execute(
+            "SELECT ts, data FROM plans WHERE ts >= ? AND ts <= ? "
+            "ORDER BY ts DESC", (now - self.THRESHOLD_WHY_HOURS * 3600, now))
+        for row in rows:
+            try:
+                data = json.loads(row["data"] or "{}")
+            except ValueError:
+                continue
+            write = data.get("write") or {}
+            if not (write.get("applied") and write.get("now")):
+                continue
+            rules = data.get("policy") or []
+            return row["ts"], rules, write["now"]
+        return None
+
+    @staticmethod
+    def _rule_reason(r, es):
+        """One firing rule as a sentence fragment, from the rule's own figures."""
+        if r.get("rule") != 4 or r.get("deficit_wh") is None:
+            return (f"la regla {r.get('name')} (POLICY {r.get('rule')}): "
+                    f"{r.get('detail')}" if es else
+                    f"the {r.get('name')} rule (POLICY {r.get('rule')}): "
+                    f"{r.get('detail')}")
+        gens = [topupmod._pretty(g) for g in str(r.get("gen") or "").split("+") if g]
+        who = (" y ".join(gens) if es else " and ".join(gens)) or "?"
+        target = _fmt(r.get("target"))
+        padded = (f"{r['padded_wh']:,} Wh" if r.get("padded_wh") is not None
+                  else None)
+        stepped = "stepped up past" in str(r.get("detail") or "")
+        if es:
+            text = (f"la regla de recarga (POLICY 4): al banco le faltaban "
+                    f"{r['deficit_wh']:,} Wh para llegar al amanecer")
+            if padded:
+                text += f"; con el margen de {r.get('margin_pct')}% son {padded}"
+            text += (f", y meter esa energía con {who} significa cargar hasta "
+                     f"{target} V según la curva de carga")
+            if stepped:
+                text += ("; una banda menor no alcanzaba su paro dentro de su "
+                         "ventana de marcha, así que se pasó a la siguiente")
+            if r.get("start") is not None:
+                text += (f". El arranque se subió a {r['start']:.1f} V, apenas "
+                         f"arriba del banco, para que la marcha empezara de "
+                         f"inmediato")
+            return text
+        text = (f"the top-up rule (POLICY 4): the pack was "
+                f"{r['deficit_wh']:,} Wh short of sunrise")
+        if padded:
+            text += f"; with the {r.get('margin_pct')}% margin that is {padded}"
+        text += (f", and putting that in with {who} means charging to "
+                 f"{target} V on the charging curve")
+        if stepped:
+            text += ("; a smaller band could not reach its stop inside its run "
+                     "window, so it stepped up to this one")
+        if r.get("start") is not None:
+            text += (f". The start was raised to {r['start']:.1f} V, just above "
+                     f"the pack, so the run began at once")
+        return text
+
+    def threshold_why_answer(self, lang=None, now=None):
+        """"Why is the stop 57?", answered by Python.
+
+        The thresholds in force, the baseline they return to, and the last
+        change the agent applied with the rule that asked for it. No model
+        call; every figure is one the plan record holds.
+        """
+        es = lang == "es"
+        now = int(now or time.time())
+        cur, base = self.guard.intended(), self.guard.baseline()
+        owner = self.guard.owner_baseline()
+        at_base = policymod._same(cur, base)
+        out = [(f"En vigor: MEP {cur['mep_start']:.1f}/{cur['mep_stop']:.1f} V, "
+                f"Kubota {cur['kub_start']:.1f}/{cur['kub_stop']:.1f} V "
+                f"(arranque/paro)." if es else
+                f"In force: MEP {cur['mep_start']:.1f}/{cur['mep_stop']:.1f} V, "
+                f"Kubota {cur['kub_start']:.1f}/{cur['kub_stop']:.1f} V "
+                f"(start/stop).")]
+        if es:
+            whose = "fijada por el dueño" if owner else "los valores de config"
+            out.append(f"Esa es la base ({whose})." if at_base else
+                       f"La base ({whose}) es MEP {base['mep_start']:.1f}/"
+                       f"{base['mep_stop']:.1f}, Kubota {base['kub_start']:.1f}/"
+                       f"{base['kub_stop']:.1f}.")
+        else:
+            whose = "set by the owner" if owner else "the config defaults"
+            out.append(f"That is the baseline ({whose})." if at_base else
+                       f"The baseline ({whose}) is MEP {base['mep_start']:.1f}/"
+                       f"{base['mep_stop']:.1f}, Kubota {base['kub_start']:.1f}/"
+                       f"{base['kub_stop']:.1f}.")
+        last = self._last_threshold_change(now)
+        if not last:
+            out.append(
+                f"El agente no ha aplicado ningún cambio en las últimas "
+                f"{self.THRESHOLD_WHY_HOURS} horas." if es else
+                f"The agent has applied no change in the last "
+                f"{self.THRESHOLD_WHY_HOURS} hours.")
+            return " ".join(out)
+        ts, rules, wrote = last
+        firing = [r for r in rules if r.get("fires")]
+        when = history.clock(ts, self.cfg)
+        values = (f"MEP {wrote['mep_start']:.1f}/{wrote['mep_stop']:.1f}, "
+                  f"Kubota {wrote['kub_start']:.1f}/{wrote['kub_stop']:.1f}")
+        if firing:
+            why = "; ".join(self._rule_reason(r, es) for r in firing)
+            out.append(f"El último cambio del agente fue a las {when} ({values}), "
+                       f"por {why}." if es else
+                       f"The agent's last change was at {when} ({values}), made "
+                       f"by {why}.")
+        else:
+            out.append(f"El último cambio del agente fue a las {when} ({values}); "
+                       f"ninguna regla numérica lo pidió." if es else
+                       f"The agent's last change was at {when} ({values}); no "
+                       f"numeric rule asked for it.")
+        # The forecast rules are named when they did not act, because theirs
+        # are the two voltages a 57.0 or a 54.5 gets blamed on.
+        threes = [r for r in rules if r.get("rule") == 3]
+        if (threes and not any(r.get("fires") for r in threes)
+                and any(r.get("rule") == 4 for r in firing)):
+            out.append("El pronóstico no lo fijó: ninguna de las reglas de "
+                       "pronóstico (POLICY 3) se activó." if es else
+                       "The forecast did not set it: neither forecast rule "
+                       "(POLICY 3) fired.")
+        return " ".join(out)
+
     def answer(self, text, lang=None):
         """Shared by Telegram inbound and POST /ask.
 
@@ -1454,6 +1609,9 @@ class Agent:
         if gen_lang:
             # The question's own language: /ask says "en" when it is not told.
             return self.gen_tonight_answer(gen_lang)
+        why_lang = threshold_why_language(text)
+        if why_lang:
+            return self.threshold_why_answer(why_lang)
         with self.lock:
             tools = self.tools()
             try:
