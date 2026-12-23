@@ -540,7 +540,10 @@ def build_exam_agent(candidate, cfg, directory):
             self.last_tools = super().tools(policy=policy)
             return self.last_tools
 
-    return ExamAgent(dict(copy.deepcopy(cfg), llm_url=candidate.url, llm_model=candidate.name),
+    # claude={}: the candidate named is the one examined, never Claude in
+    # its place, and an exam never starts or stops the backup unit.
+    return ExamAgent(dict(copy.deepcopy(cfg), llm_url=candidate.url, llm_model=candidate.name,
+                          claude={}),
                      dry_run=True, db_path=os.path.join(directory, "history.sqlite"))
 
 

@@ -1,0 +1,13 @@
+[Unit]
+Description=Watch for the solar agent asking for the backup model
+
+# The agent runs as michael under NoNewPrivileges and cannot start a root
+# unit. It writes "start" or "stop" to this file instead, in the one directory
+# its own unit lets it write. See "Claude, with the local model as the backup"
+# in agent/README.md.
+[Path]
+PathExists=/home/michael/mercalde-solar/agent/data/llama_backup.request
+Unit=llama-backup.service
+
+[Install]
+WantedBy=multi-user.target

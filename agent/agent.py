@@ -40,6 +40,7 @@ import tools as toolsmod
 import topup as topupmod
 import usable as usablemod
 import weather
+import llm as llmmod
 from llm import LLM, LLMError
 
 log = logging.getLogger(__name__)
@@ -270,7 +271,7 @@ class Agent:
         self.topup = topupmod.TopUp(cfg)
         self.guard = guardmod.Guard(self.connection, cfg, model=self.model,
                                     topup=self.topup)
-        self.llm = LLM(cfg)
+        self.llm = llmmod.build(cfg, notify=self.notify_model)
         self.lock = threading.Lock()          # one model conversation at a time
         self.anomaly_last = {}
         self.array_low_since = {}
@@ -734,6 +735,12 @@ class Agent:
             parts.append(f"  Note: I last intended MEP {iv['mep_start']}/{iv['mep_stop']}, "
                          f"Kubota {iv['kub_start']}/{iv['kub_stop']}.")
         return "\n".join(parts)
+
+    def notify_model(self, text):
+        """The owner hears when the agent goes onto the backup model and
+        when it comes off it. Not in dry-run, like every other message."""
+        if not self.dry_run:
+            telegram.send(self.cfg, telegram.escape(text))
 
     def run_model(self, system, user, tools, max_rounds=MAX_TOOL_ROUNDS):
         """Run the tool loop. Returns (final_text, write_result)."""
@@ -2119,7 +2126,7 @@ class Agent:
                               e, WARMUP_RETRY_SECONDS)
                     self.stop_event.wait(WARMUP_RETRY_SECONDS)
                     continue
-                log.info("prompt cache not warmed: llama-server is not "
+                log.info("prompt cache not warmed: the model is not "
                          "answering. The agent runs without it; the first "
                          "question will pay for the cache.")
                 return None

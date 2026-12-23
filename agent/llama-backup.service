@@ -1,0 +1,10 @@
+[Unit]
+Description=Start or stop llama-server as the solar agent asked
+
+# Started by llama-backup.path. The request is taken by renaming it, so one
+# written while this runs is a new file and triggers the path unit again.
+# Only the words start and stop do anything.
+[Service]
+Type=oneshot
+WorkingDirectory=/home/michael/mercalde-solar/agent/data
+ExecStart=/bin/sh -c 'mv llama_backup.request llama_backup.taken || exit 0; read want < llama_backup.taken; case "$$want" in start) exec systemctl start llama-server.service ;; stop) exec systemctl stop llama-server.service ;; esac'

@@ -17,6 +17,70 @@ reachable from `config.json`, a POLICY rule or the owner's own baseline.
 `pi5/agent_watchdog.sh` carries its own copy so a reset cannot land outside
 them either.
 
+## Claude, with the local model as the backup
+
+Since 2026-12 the model is Claude (`claude-haiku-5-5`, Anthropic's Messages
+API) for ticks and questions alike. llama-server is the backup: stopped while
+Claude answers, started by the agent when Claude does not, stopped again when
+Claude is back. Nothing else about the agent changes: the guard, the policy
+arithmetic and the Python answers are where they were, and `llm.py` translates
+between the OpenAI message shape the agent speaks and Anthropic's, so a
+conversation one model started can be finished by the other.
+
+It is switched on by a key. In `agent/config.json`:
+
+```json
+"claude": {"api_key": "sk-ant-..."}
+```
+
+With no key the agent uses the local model alone, exactly as before, and
+leaves the unit alone.
+
+**What counts as down.** Any failure on Claude's side: no internet, an
+outage, a refused key, no credit. The agent then starts
+`llama-server.service`, waits for its `/health` (up to
+`llm_backup.start_wait_seconds`, 90), and answers from it. Claude is left
+alone for `claude.retry_seconds` (300) and tried again on the first call
+after that; the first call it answers stops the unit. The owner gets one
+Telegram when the agent goes onto the backup, with Claude's own reason in it,
+and one when it comes off. With the internet down that first message cannot
+arrive, and the journal has it.
+
+**The first answer on the backup is slow.** The unit has to load the model
+and build its prompt cache, which is the 100 s or so described under "The
+first question after a restart". A tick does not mind. A question asked in
+that first minute or two may outlast the dashboard's 150 s.
+
+**Starting a root unit from the agent's user.** The agent does not: it
+asks. It writes `start` or `stop` to `agent/data/llama_backup.request`, the
+one directory its own unit lets it write, and two small root units do the
+rest: `llama-backup.path` watches for the file and `llama-backup.service`
+takes it, reads it, and runs `systemctl start` or `stop` on
+`llama-server.service`. Any other word in the file does nothing. The agent's
+user is granted nothing, `NoNewPrivileges` stays on, and it does not depend on
+the polkit version (the KAMRUI has 0.105, which cannot scope a rule to one
+unit). By hand:
+
+```bash
+echo start > ~/mercalde-solar/agent/data/llama_backup.request
+```
+
+**Nothing starts the local model at boot any more.** `llama-server.service`
+is disabled, and `llama-gpu-check.service` is wanted by `llama-server.service`
+instead of by `multi-user.target`: it `Requires=` the server, so left on boot
+it would start the model every boot. It now runs whenever the backup starts,
+which is when the GPU check matters.
+
+**Cost.** Each call logs `claude: 6912 in (5480 cached), 140 out`. The
+tools and the system text are about 5,500 tokens and are marked for caching,
+so the later rounds of one tick read them at a tenth of the price. At $0.10
+per million tokens in and $0.50 out, 96 ticks a day come to a few dollars a
+month at most.
+
+`model_eval.py` still scores `llm_url` as the incumbent, which is now the
+backup. `--exam --candidate` examines the candidate it is given and never
+Claude.
+
 ## How a tick works
 
 Every 15 minutes, day and night:
@@ -104,7 +168,7 @@ instead of a second poller.
 | `weather.py` | Open-Meteo cloud and irradiance, forecast and archive |
 | `telegram.py` | send and long-poll |
 | `ask_server.py` | `POST /ask` and `GET /plan` for Alexa |
-| `llm.py`, `llm_probe.py` | llama-server client, and a probe to check it |
+| `llm.py`, `llm_probe.py` | Claude and llama-server clients, the failover between them, and a probe for the local one |
 | `model_eval.py` | replay recorded ticks against a candidate model and score it |
 | `replay_topup.py` | replay a night's samples through the state machine and the guard |
 | `config.py` | config loading |
@@ -125,6 +189,8 @@ cd mercalde-solar && git checkout agent
 
 Then fill in `agent/config.json` (gitignored, mode 600):
 
+- `claude.api_key` — the Anthropic API key; without it the local model
+  answers alone
 - `telegram.token` / `telegram.chat_id` — the same bot the dashboard uses;
   both appear in the dashboard's own `config.json` and in `GET /config`
 - `gateway.password` — the InsightLocal Admin password, needed only for the
