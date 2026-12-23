@@ -37,35 +37,34 @@ agent restarted, Claude answered within 1 s and `llama-server` was stopped.
 
 ## Tokens and cost
 
-Two ticks had run on Claude when this was written, both of them the tick the
-agent runs at startup:
+Three scheduled ticks after the final restart:
 
 ```
-18:51:35 claude: 7225 in (0 cached), 218 out       one round, cold cache
-18:55:19 claude: 7225 in (6225 cached), 158 out    two rounds, cache still
-18:55:21 claude: 8514 in (6225 cached), 248 out    warm from 18:51
+19:10:20 claude: 7404 in (0 cached), 339 out
+19:10:22 claude: 7848 in (6225 cached), 294 out    tick done in 5.9s
+19:25:19 claude: 7240 in (0 cached), 240 out       tick done in 3.4s
+19:40:19 claude: 7225 in (0 cached), 130 out
+19:40:22 claude: 8486 in (6225 cached), 428 out    tick done in 5.5s
 ```
 
-Scheduled ticks are 15 minutes apart and the cache lasts 5, so the first round
-of a tick normally writes the cache instead of reading it. At $0.10 per million
-in, $0.01 cached read, $0.125 cache write and $0.50 out, with the 6,225
-cacheable tokens written in the first round:
+Ticks are 15 minutes apart and the cache lasts 5, so the first round of each
+wrote the cache and only a second round read it. At $0.10 per million in, $0.01
+cached read, $0.125 cache write and $0.50 out, with 6,225 tokens written in
+each first round:
 
-| Tick | Each | 96 a day |
+| Tick | Rounds | Cost |
 |---|---|---|
-| one round | $0.00099 | $0.09 |
-| two rounds | $0.00137 | $0.13 |
+| 19:10 | 2 | $0.00144 |
+| 19:25 | 1 | $0.00100 |
+| 19:40 | 2 | $0.00145 |
 
-That is about $3 to $4 a month for ticks. This is an estimate from two ticks,
-not a measured day. A simple question (two rounds) adds about $0.0005 with a
+At their mean, 96 ticks a day cost $0.12, about $3.73 for 30 days. That
+is three evening ticks scaled up, not a measured day, and questions are extra.
+A simple question (two rounds) adds about $0.0005 with a
 warm cache and $0.0014 with a cold one.
 
 ## Not as the brief said
 
-- **Three ticks were not waited for.** Michael closed the session at about
-  19:03, before the first scheduled tick on Claude (19:10). The table above
-  rests on two startup ticks. For the scheduled ones:
-  `journalctl -u solar-agent | grep -E 'claude:|tick done'`
 - The log line does not separate cache writes from ordinary input. The split
   above assumes the 6,225 tokens later read from the cache were what the first
   round wrote.
@@ -73,10 +72,13 @@ warm cache and $0.0014 with a cold one.
 - The first answer on the cold backup, 148.8 s, is 1.2 s inside the
   dashboard's 150 s. It waited behind the warm-up and the startup tick. A
   question asked as Claude goes down can time out there.
+- The 19:10 tick asked for a 54.5 V stop on both generators and the guard
+  refused it: the last write was 57 minutes old and the limit is one per 60.
+  That is the guard working as before.
 - One answer at 19:00:31 was logged as "ungrounded; retrying with a nudge";
   the retry called a tool and answered.
 
-## State left (checked 19:03)
+## State left (checked 19:40)
 
 `llama-server` inactive and disabled; `llama-backup.path` active and enabled;
 `solar-agent` active; `config.json` mode 600, key set, no `url` in the
