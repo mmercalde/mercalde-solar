@@ -164,6 +164,18 @@ def _gen_line(key, gen, max_run):
     return line
 
 
+def evening_check(manifest=None):
+    """The clock time of the evening check, as the owner says it ("9:00 pm"),
+    or None when `topup_earliest` is sunset-based and there is no clock time
+    to name."""
+    spec = str((manifest or load())["policy"].get("topup_earliest") or "")
+    try:
+        hour, minute = (int(x) for x in spec.split(":", 1))
+    except ValueError:
+        return None
+    return f"{(hour - 1) % 12 + 1}:{minute:02d} {'am' if hour < 12 else 'pm'}"
+
+
 def system_prompt_section(manifest=None):
     """The SYSTEM block, written from the manifest rather than by hand."""
     m = manifest or load()
@@ -198,6 +210,15 @@ def system_prompt_section(manifest=None):
         f"  A run is capped at {gens['max_run']['pi5_minutes']} minutes by the "
         f"Pi5 and {gens['max_run']['ags_hours']} hours by the AGS, whichever "
         f"binds first. Exercise runs are not mine and are not a signal.")
+
+    check = evening_check(m)
+    if check:
+        lines.append(
+            f"The evening check is at {check}. POLICY 4's top-up is decided "
+            f"then, at the first tick at or after it, and not at sunset: "
+            f"before it the rule reads \"held until {check}\" and nothing is "
+            f"set for it. The owner calls this the {check} check. POLICY 3's "
+            f"stop rules are not held by it; they are evaluated from sunset.")
 
     lines.append(
         "The Pi5 starts both generators when the pack falls below the start "

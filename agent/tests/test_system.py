@@ -150,3 +150,24 @@ def test_policy_takes_the_separation_from_config():
     """policy.py had its own copy of 2.0. It has none now."""
     import policy
     assert not hasattr(policy, "MIN_STOP_MINUS_START")
+
+
+# --- the evening check --------------------------------------------------------
+
+def test_the_model_is_told_when_the_evening_check_is():
+    """On 2026-12-23 the owner told the agent "the 9:00 pm check is the only
+    one you should be using" and it answered that it could not see one: the
+    time was in the manifest and in the top-up rule, and nowhere in what the
+    model reads."""
+    import prompts
+    assert system.evening_check() == "9:00 pm"
+    for text in (prompts.system_prompt(), prompts.ask_prompt()):
+        assert "The evening check is at 9:00 pm." in text
+        assert 'reads "held until 9:00 pm"' in text
+
+
+@pytest.mark.parametrize("spec, said", [
+    ("21:00", "9:00 pm"), ("20:30", "8:30 pm"), ("00:15", "12:15 am"),
+    ("12:00", "12:00 pm"), ("sunset", None), ("sunset-30", None)])
+def test_the_check_is_said_the_way_the_owner_says_it(spec, said):
+    assert system.evening_check({"policy": {"topup_earliest": spec}}) == said
