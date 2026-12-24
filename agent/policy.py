@@ -23,6 +23,7 @@ guard.py still decides whether it may be applied.
 
 import math
 import re
+from datetime import timedelta
 
 import fuel as fuelmod
 import history
@@ -147,6 +148,63 @@ def _held_until_sunset(cfg, f):
     if not day:
         return None
     return f"held until sunset {_clock(day[1], cfg)}"
+
+
+def stop_check_ts(cfg, f):
+    """When the evening check falls for the night `now` is in, or None.
+
+    None when `topup_earliest` is not a clock time ("sunset", "sunset-30"):
+    there is then no evening check to wait for, and the stop rules are
+    evaluated all night as they always were. After midnight the check that
+    counts is yesterday evening's, so an evening time read before noon is the
+    one already behind us.
+    """
+    spec = str(cfg.get("topup_earliest") or "").strip()
+    now = f.get("now")
+    if ":" not in spec or not now:
+        return None
+    try:
+        hour, minute = (int(x) for x in spec.split(":", 1))
+    except ValueError:
+        return None
+    here = history.local(now, cfg)
+    at = here.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if hour >= 12 and here.hour < 12:
+        at -= timedelta(days=1)
+    return int(at.timestamp())
+
+
+def _held_for_evening(cfg, f):
+    """Why a stop change is held, or None when tonight's is being decided.
+
+    One check, one decision. On 2026-12-23 the pre-dawn stop was set at
+    6:36 pm, put back, refused at 8:07 and 8:22, set again at 8:36, put back
+    at 8:52 and proposed on every tick after that: the rule was being decided
+    afresh every fifteen minutes from sunset, on a projection that moves, and
+    the owner had been watching for one decision at 9:00 pm. The top-up has
+    waited for that check since it was written. The stop rules now wait for
+    it too, are decided at it, and then stand until the sun is up:
+    `stop_decided` is the time the agent recorded that decision for tonight.
+    """
+    held = _held_until_sunset(cfg, f)
+    if held:
+        return held
+    check = stop_check_ts(cfg, f)
+    if check is None:
+        return None
+    decided = f.get("stop_decided")
+    if decided:
+        return (f"decided at the {_clock(decided, cfg)} check; stands until "
+                f"sunrise")
+    if f["now"] < check:
+        return f"held until the {_clock(check, cfg)} check"
+    return None
+
+
+def stops_open(cfg, f):
+    """Is this the tick tonight's stop is decided on?"""
+    return (stop_check_ts(cfg, f) is not None
+            and _held_for_evening(cfg, f) is None)
 
 
 def _clock(ts, cfg):
@@ -518,7 +576,7 @@ def storm_stop(cfg, f):
     target = cfg["stop_voltage_max"]
     th = f.get("thresholds") or {}
 
-    held = _held_until_sunset(cfg, f)
+    held = _held_for_evening(cfg, f)
     if held:
         seen = (f"{day} {_sky(sun_pct, cloud)}; "
                 if sun_pct is not None or cloud is not None else "")
@@ -561,7 +619,7 @@ def predawn_stop(cfg, f, superseded=False):
     sunrise, reached = f.get("sunrise_ts"), proj.get("reached")
     th = f.get("thresholds") or {}
 
-    held = _held_until_sunset(cfg, f)
+    held = _held_for_evening(cfg, f)
     if held:
         seen = (f"52 V projected {_clock(reached, cfg)}; " if reached else "")
         return _rule(3, name, False, seen + held, held=True)

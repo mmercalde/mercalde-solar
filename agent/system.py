@@ -214,11 +214,13 @@ def system_prompt_section(manifest=None):
     check = evening_check(m)
     if check:
         lines.append(
-            f"The evening check is at {check}. POLICY 4's top-up is decided "
-            f"then, at the first tick at or after it, and not at sunset: "
-            f"before it the rule reads \"held until {check}\" and nothing is "
-            f"set for it. The owner calls this the {check} check. POLICY 3's "
-            f"stop rules are not held by it; they are evaluated from sunset.")
+            f"The evening check is at {check}. It is the one decision of the "
+            f"night: POLICY 3's stop and POLICY 4's top-up are both decided "
+            f"then, at the first tick at or after it, and not at sunset. "
+            f"Before it a rule reads \"held until {check}\" and nothing is "
+            f"set for it. After it the stop reads \"decided at the {check} "
+            f"check; stands until sunrise\" and is not decided again that "
+            f"night. The owner calls this the {check} check.")
 
     lines.append(
         "The Pi5 starts both generators when the pack falls below the start "

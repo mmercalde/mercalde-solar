@@ -12,6 +12,7 @@ guard decides whether anything is written. The Pi5 executes.
 
 import argparse
 import json
+import os
 import logging
 import re
 import signal
@@ -46,6 +47,9 @@ from llm import LLM, LLMError
 log = logging.getLogger(__name__)
 
 MAX_TOOL_ROUNDS = 4
+# How long past the evening check a stop that fired but could not be written
+# is tried again before tonight is left as it is.
+STOP_RETRY_SECONDS = 3600
 ANOMALY_COOLDOWN = 1800
 # The warm-up question. Short, answerable without a tool, and thrown away: it
 # is sent for the prefix it carries and not for the reply.
@@ -434,8 +438,62 @@ class Agent:
         facts["topup_moves"] = self.topup.advance(
             self.topup_observations(facts), now)
         facts["topup"] = self.topup.snapshot()
+        facts["stop_decided"] = self.stop_decided(now)
         facts["policy"] = policymod.evaluate(self.cfg, facts, self.model)
         return facts
+
+    # --- the evening check's stop decision -----------------------------------
+
+    def _stop_decision_path(self):
+        return os.path.join(config.DATA_DIR, "stop_decision.json")
+
+    def stop_decided(self, now):
+        """When tonight's stop was decided, or None if it has not been.
+
+        A night is named by the sunset that opened it, the same key the
+        top-up machine uses, so a decision made at nine holds through the
+        small hours and is gone by the next evening.
+        """
+        try:
+            with open(self._stop_decision_path()) as f:
+                state = json.load(f)
+        except (OSError, ValueError):
+            return None
+        if state.get("night") != self.topup.night_key(now):
+            return None
+        return state.get("at")
+
+    def note_stop_decision(self, facts, write_result):
+        """Record that tonight's stop has been decided, once it has.
+
+        Decided means the stop rules were evaluated at the evening check and
+        either none fired, or one fired and its write was made. A rule that
+        fired and was not written - the guard's hour, a model that did not
+        answer - is tried again on the next tick, but only for an hour past
+        the check: after that tonight stands as it is, so that a write the
+        guard keeps refusing is not proposed until sunrise.
+        """
+        if self.dry_run or facts.get("stop_decided"):
+            return
+        if not policymod.stops_open(self.cfg, facts):
+            return
+        fired = [r for r in facts["policy"]
+                 if r.get("rule") == 3 and r.get("fires")]
+        wrote = bool((write_result or {}).get("applied"))
+        check = policymod.stop_check_ts(self.cfg, facts)
+        if fired and not wrote and facts["now"] < check + STOP_RETRY_SECONDS:
+            return
+        if fired and not wrote:
+            log.warning("tonight's stop was not written within %s min of the "
+                        "evening check; it stands as it is",
+                        STOP_RETRY_SECONDS // 60)
+        try:
+            with open(self._stop_decision_path(), "w") as f:
+                json.dump({"night": self.topup.night_key(facts["now"]),
+                           "at": facts["now"], "fired": bool(fired),
+                           "wrote": wrote}, f)
+        except OSError as e:
+            log.warning("could not record tonight's stop decision: %s", e)
 
     def topup_observations(self, facts):
         """What the state machine needs to know about each generator now."""
@@ -722,6 +780,12 @@ class Agent:
                              'miss. Any other values are also a miss.')
             else:
                 parts.append("  No rule fires.")
+                parts.append("  Do not call set_gen_thresholds on this tick: "
+                             "a write is accepted only for the values of a "
+                             "rule that fires. A rule shown as held, decided "
+                             "or already in place has not lapsed, and a "
+                             "threshold goes back to the baseline by Python, "
+                             "not by you.")
 
         gate = f["gate"]
         parts += ["", "STATUS"]
@@ -834,6 +898,7 @@ class Agent:
             log.error("model unavailable: %s", e)
             text, write_result = "", None
 
+        self.note_stop_decision(facts, write_result)
         recommend = self.extract_recommendation(text)
         applied = self.applied_line(facts, write_result)
         record = self.plan_record(facts, recommend, applied)

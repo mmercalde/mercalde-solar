@@ -438,6 +438,36 @@ The return is driven by the state, not only by the ledger: any stop sitting
 below the owner's baseline with no live reason comes back, whether or not
 this bookkeeping recorded putting it there.
 
+### One check, one decision
+
+Since 2026-12-23 both POLICY 3 cases wait for the evening check as well
+(`topup_earliest`, 9:00 pm), are decided at the first tick at or after it,
+and then stand until sunrise: the plan record reads `held until the 9:00 pm
+check` before it and `decided at the 9:03 pm check; stands until sunrise`
+after. The decision is kept in `data/stop_decision.json`, named by the night
+it is for. A stop that fired but could not be written (the guard's hour, the
+model not answering) is tried again for an hour past the check and then left.
+A lowered stop still comes back at sunrise. With `topup_earliest` set to
+`sunset` there is no check to wait for and the rules run all night with
+their hysteresis, as before.
+
+That evening the pre-dawn stop had been set at 6:36 pm, put back, refused at
+8:07 and 8:22, set again at 8:36, put back at 8:52, and proposed on every
+tick after that, while the owner was expecting one decision at 9:00. Two
+other things were in it, both fixed with this:
+
+- **The 8:52 write was the model's own.** With the stops at 54.5 the rule
+  read "already 54.5", so the tick said "No rule fires", and the model put
+  them back to 56.0 with a reason it composed. The guard let it through
+  unmetered as a move toward the baseline, the rule fired again on the next
+  tick, and the two took turns. On a tick `set_gen_thresholds` now accepts
+  only the values of a rule that fires; anything else is refused before the
+  guard, and nothing is sent. Returning a threshold is Python's
+  housekeeping. Questions are not ticks and are unchanged.
+- **Every refusal for the guard's hour went to Telegram.** "refused: last
+  write was 44 minutes ago" is not news. Those, and the refusal above, are
+  now logged and not sent; any other refusal is sent as before.
+
 ### Which day the forecast is about
 
 The day a stop voltage is set for is the day the sun next comes up on, and

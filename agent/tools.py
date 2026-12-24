@@ -1399,7 +1399,15 @@ class Tools:
         itself, and what did not is announced here, in Python's words.
         """
         if self.refusals:
-            text = refusal_message(self.refusals)
+            loud = [r for r in self.refusals if not r.get("quiet")]
+            if not loud:
+                # Four of these in forty minutes on 2026-12-23, each saying
+                # only how long ago the last write was.
+                log.info("a write was refused this tick for a reason the "
+                         "owner need not hear; nothing sent")
+                return {"sent": False,
+                        "reason": "nothing changed, so nothing was sent"}
+            text = refusal_message(loud)
             log.warning("a write was refused this tick; sending the refusal "
                         "rather than the model's message")
         # The model's words are text, not markup.
@@ -1417,6 +1425,26 @@ class Tools:
             return {"applied": False,
                     "reason": "no guard is attached, so no write is permitted"}
         values = {k: v for k, v in args.items() if k != "reason"}
+        if self.policy is not None and not any(
+                r.get("proposal") and policymod._same(values, r["proposal"])
+                for r in policymod.firing(self.policy)):
+            # A tick, and these are not the values of a rule that fires. At
+            # 8:52 pm on 2026-12-23 the model put both stops back to 56.0
+            # sixteen minutes after POLICY 3 had set them to 54.5: the rule
+            # read "already 54.5" and so "not firing", the model took that
+            # for the reason having passed, and the guard let a move toward
+            # the baseline through unmetered. The rule fired again on the
+            # next tick and the two took turns. Returning a threshold is
+            # Python's housekeeping, which knows a satisfied rule from a
+            # finished one; on a tick the model sets what a rule calls for.
+            why = ("no rule that fires on this tick calls for these values; "
+                   "thresholds return to the baseline by the agent's own "
+                   "housekeeping, not by the model")
+            log.warning("tick write refused: %s (%s)", why, values)
+            self.refusals.append({"values": values, "reason": why,
+                                  "quiet": True})
+            return {"applied": False, "refused_by": "policy",
+                    "would_set": values, "reason": why}
         allowed, why = self.guard.check(policy=self.policy, **args)
         decided = getattr(self.guard, "last_check", None) or {}
         # The guard may have kept part of the proposal and dropped the rest.
@@ -1425,7 +1453,10 @@ class Tools:
         if not allowed:
             # The values go back too: a refusal is the guard's decision, not a
             # failure to propose, and the plan record scores those separately.
-            self.refusals.append({"values": values, "reason": why})
+            # Waiting out the hour is not news: the write is tried again
+            # on the next tick and announces itself when it is made.
+            self.refusals.append({"values": values, "reason": why,
+                                  "quiet": "at most one write per" in why})
             return {"applied": False, "refused_by": "guard",
                     "would_set": values, "reason": why}
         if self.dry_run:
